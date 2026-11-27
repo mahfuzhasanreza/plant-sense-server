@@ -1,58 +1,131 @@
-# 🌱 Plant Disease Detection Server
+<div align="center">
 
-A RESTful API server for managing plant disease detection data, built with Express.js and MongoDB.
+# PlantSense — REST API
 
-## 📋 Table of Contents
+**Express + MongoDB API that stores and serves plant disease detection results**
 
-- [Features](#features)
-- [Prerequisites](#prerequisites)
-- [Installation](#installation)
-- [Environment Variables](#environment-variables)
-- [Running the Server](#running-the-server)
-- [API Endpoints](#api-endpoints)
-- [Sample Data](#sample-data)
+[![Node.js](https://img.shields.io/badge/Node.js-18+-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org)
+[![Express](https://img.shields.io/badge/Express-4-000000?logo=express&logoColor=white)](https://expressjs.com)
+[![MongoDB](https://img.shields.io/badge/MongoDB-Atlas-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/atlas)
+[![Vercel](https://img.shields.io/badge/Deployed_on-Vercel-000000?logo=vercel&logoColor=white)](https://vercel.com)
+
+[Live API](https://plant-disease-detection-server-one.vercel.app/diseases) · [Live site](https://yourplantsense.vercel.app) · [Demo video](https://youtu.be/vgtTrY1KByk) · [Project page](https://www.mahfuzhasanreza.dev/projects/plantsense)
+
+</div>
+
+---
+
+## Table of contents
+
+- [Overview](#overview)
+- [Where this fits](#where-this-fits)
+- [Request flow](#request-flow)
+- [Tech stack](#tech-stack)
+- [Getting started](#getting-started)
+- [Environment variables](#environment-variables)
+- [API reference](#api-reference)
+- [Data model](#data-model)
 - [Deployment](#deployment)
-- [Author](#author)
+- [Project structure](#project-structure)
+- [Known limitations](#known-limitations)
+- [Related repositories](#related-repositories)
+- [Team](#team)
+- [License](#license)
 
-## ✨ Features
+## Overview
 
-- 🔍 Store and retrieve plant disease information
-- 🌾 Support for multiple plant types (Tomato, Potato, etc.)
-- 💊 Treatment recommendations for various diseases
-- 🎯 Confidence level tracking for disease detection
-- 📊 Bulk data import support
-- 🔎 Advanced search and filtering capabilities
-- 🚀 Ready for Vercel deployment
+PlantSense is a low-cost IoT system that photographs a plant leaf, classifies its disease with a ResNet50 model, shows the result on the device, and records every scan in the cloud.
 
-## 🛠 Prerequisites
+This repository is the **cloud API**. The Raspberry Pi 5 inference server posts each detection here, the API stores it in MongoDB Atlas, and the React dashboard reads the records back.
 
-Before you begin, ensure you have the following installed:
+## Where this fits
 
-- [Node.js](https://nodejs.org/) (v14 or higher)
-- [npm](https://www.npmjs.com/) or [yarn](https://yarnpkg.com/)
-- [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) account (or local MongoDB instance)
+```mermaid
+flowchart LR
+    CAM["ESP32-CAM"] -- "JPEG over UART" --> HUB["ESP32 hub"]
+    HUB -- "HTTP upload" --> PI["Raspberry Pi 5<br/>FastAPI + TFLite"]
+    PI -- "POST /diseases" --> API["<b>Express API</b><br/>(this repo, Vercel)"]
+    API <-->|read / write| DB[("MongoDB Atlas<br/>plantDiseaseDB.diseases")]
+    WEB["React dashboard"] -- "GET /diseases" --> API
 
-## 📥 Installation
-
-1. Clone the repository:
-```bash
-git clone <repository-url>
-cd plant-disease-detection-server
+    style API fill:#16a34a,color:#fff,stroke:#15803d
 ```
 
-2. Install dependencies:
+## Request flow
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Pi as Raspberry Pi 5
+    participant API as Express API
+    participant DB as MongoDB Atlas
+    participant Web as React dashboard
+
+    Pi->>API: POST /diseases {plantType, diseaseType, treatment, confidence}
+    API->>API: Validate fields, trim strings, add timestamps
+    API->>DB: insertOne(document)
+    DB-->>API: insertedId
+    API-->>Pi: 201 Created {success, data}
+
+    loop Every 30 seconds
+        Web->>API: GET /diseases
+        API->>DB: find({})
+        DB-->>API: records
+        API-->>Web: 200 OK {success, count, data}
+    end
+```
+
+## Tech stack
+
+| Concern | Tool |
+| --- | --- |
+| Runtime | Node.js |
+| Web framework | Express 4 |
+| Database | MongoDB Atlas (official `mongodb` driver 5, Stable API v1) |
+| Middleware | `cors`, `express.json()` |
+| Config | `dotenv` |
+| Hosting | Vercel (`@vercel/node`) |
+
+## Getting started
+
+### Prerequisites
+
+- Node.js 18 or later
+- A MongoDB Atlas cluster and a database user
+
+### Install and run
+
 ```bash
+git clone https://github.com/mahfuzhasanreza/plant-sense-server.git
+cd plant-sense-server
 npm install
+# create .env (see Environment variables below)
+node index.js
 ```
 
-3. Create a `.env` file in the root directory:
+For auto-reload during development:
+
 ```bash
-touch .env
+npx nodemon index.js
 ```
 
-## 🔐 Environment Variables
+The server listens on `http://localhost:5000` unless `PORT` is set.
 
-Add the following variables to your `.env` file:
+> **Note:** `package.json` currently points `main`, `start` and `dev` at `server.js`, but the entry file is `index.js`. Run `node index.js` directly, or update the scripts to use `index.js`.
+
+### Load sample data
+
+[`test-data.json`](test-data.json) holds sample records for tomato and potato. Load them with the bulk endpoint:
+
+```bash
+curl -X POST http://localhost:5000/diseases/bulk \
+  -H "Content-Type: application/json" \
+  -d @test-data.json
+```
+
+## Environment variables
+
+Create a `.env` file in the project root:
 
 ```env
 DB_USER=your_mongodb_username
@@ -60,57 +133,47 @@ DB_PASS=your_mongodb_password
 PORT=5000
 ```
 
-Replace `your_mongodb_username` and `your_mongodb_password` with your actual MongoDB Atlas credentials.
+| Variable | Required | Description |
+| --- | --- | --- |
+| `DB_USER` | Yes | MongoDB Atlas database user |
+| `DB_PASS` | Yes | Password for that user |
+| `PORT` | No | Port to listen on (default `5000`) |
 
-## 🚀 Running the Server
+The connection string targets the `cluster0.nz6fjje.mongodb.net` cluster, database `plantDiseaseDB`, collection `diseases`. To use another cluster, edit `uri` in `index.js`.
 
-### Development Mode
+## API reference
+
+Base URL (production): `https://plant-disease-detection-server-one.vercel.app`
+
+| Method | Endpoint | Description |
+| --- | --- | --- |
+| `GET` | `/` | Health check |
+| `POST` | `/diseases` | Store one detection |
+| `POST` | `/diseases/bulk` | Store many detections |
+| `GET` | `/diseases` | List all detections |
+| `GET` | `/diseases/plant/:plantType` | List detections for one plant (case-insensitive exact match) |
+| `GET` | `/diseases/search?plantType=&diseaseType=` | Search by plant and/or disease (case-insensitive partial match) |
+
+Every JSON response has a `success` boolean and a `message`. Errors return `400` (validation) or `500` (database) with `success: false`.
+
+### `GET /`
+
+```text
+Plant Disease Server is running! 🚀
+```
+
+### `POST /diseases`
+
+All four fields are required.
+
 ```bash
-npm run dev
+curl -X POST https://plant-disease-detection-server-one.vercel.app/diseases \
+  -H "Content-Type: application/json" \
+  -d '{"plantType":"Tomato","diseaseType":"Early Blight","treatment":"Apply fungicide spray. Remove affected leaves.","confidence":"87%"}'
 ```
 
-### Production Mode
-```bash
-npm start
-```
+`201 Created`
 
-The server will start on `http://localhost:5000` (or the port specified in your `.env` file).
-
-## 📡 API Endpoints
-
-### Base URL
-```
-http://localhost:5000
-```
-
-### 1. Health Check
-**GET** `/`
-
-Returns server status.
-
-**Response:**
-```json
-"Plant Disease Server is running! 🚀"
-```
-
----
-
-### 2. Store Single Disease Record
-**POST** `/diseases`
-
-Store a single disease detection result.
-
-**Request Body:**
-```json
-{
-  "plantType": "Tomato",
-  "diseaseType": "Early Blight",
-  "treatment": "Apply fungicide spray. Remove affected leaves.",
-  "confidence": "87%"
-}
-```
-
-**Response:**
 ```json
 {
   "success": true,
@@ -121,195 +184,127 @@ Store a single disease detection result.
     "diseaseType": "Early Blight",
     "treatment": "Apply fungicide spray. Remove affected leaves.",
     "confidence": "92%",
-    "createdAt": "2024-01-15T10:30:00.000Z",
-    "updatedAt": "2024-01-15T10:30:00.000Z"
+    "createdAt": "2025-10-20T10:30:00.000Z",
+    "updatedAt": "2025-10-20T10:30:00.000Z"
   }
 }
 ```
 
-**Note:** Confidence is automatically randomized between 80-99% for testing purposes.
+### `POST /diseases/bulk`
 
----
-
-### 3. Bulk Insert Disease Records
-**POST** `/diseases/bulk`
-
-Store multiple disease records at once.
-
-**Request Body:**
 ```json
 {
   "diseases": [
-    {
-      "plantType": "Tomato",
-      "diseaseType": "Healthy",
-      "treatment": "Plant looks healthy!",
-      "confidence": "95%"
-    },
-    {
-      "plantType": "Potato",
-      "diseaseType": "Late Blight",
-      "treatment": "Critical: Remove infected areas.",
-      "confidence": "89%"
-    }
+    { "plantType": "Tomato", "diseaseType": "Healthy", "treatment": "Plant looks healthy!", "confidence": "95%" },
+    { "plantType": "Potato", "diseaseType": "Late Blight", "treatment": "Remove infected areas.", "confidence": "89%" }
   ]
 }
 ```
 
-**Response:**
+`201 Created`
+
 ```json
 {
   "success": true,
   "message": "2 disease records stored successfully",
   "insertedCount": 2,
-  "insertedIds": {
-    "0": "507f1f77bcf86cd799439011",
-    "1": "507f1f77bcf86cd799439012"
-  }
+  "insertedIds": { "0": "…", "1": "…" }
 }
 ```
 
----
+### `GET /diseases`
 
-### 4. Get All Diseases
-**GET** `/diseases`
-
-Retrieve all disease records from the database.
-
-**Response:**
 ```json
 {
   "success": true,
   "message": "Disease data retrieved successfully",
-  "count": 9,
-  "data": [
-    {
-      "_id": "507f1f77bcf86cd799439011",
-      "plantType": "Tomato",
-      "diseaseType": "Early Blight",
-      "treatment": "Apply fungicide spray...",
-      "confidence": "87%",
-      "createdAt": "2024-01-15T10:30:00.000Z",
-      "updatedAt": "2024-01-15T10:30:00.000Z"
-    }
-  ]
+  "count": 31,
+  "data": [ { "_id": "…", "plantType": "…", "diseaseType": "…", "treatment": "…", "confidence": "95%", "createdAt": "…", "updatedAt": "…" } ]
 }
 ```
 
----
+### `GET /diseases/plant/:plantType`
 
-### 5. Get Diseases by Plant Type
-**GET** `/diseases/plant/:plantType`
-
-Retrieve all diseases for a specific plant type.
-
-**Example:**
-```
-GET /diseases/plant/Tomato
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "message": "Disease data for Tomato retrieved successfully",
-  "plantType": "Tomato",
-  "count": 6,
-  "data": [...]
-}
-```
-
----
-
-### 6. Search Diseases
-**GET** `/diseases/search?plantType=<plantType>&diseaseType=<diseaseType>`
-
-Search diseases by plant type and/or disease type (case-insensitive partial match).
-
-**Example:**
-```
-GET /diseases/search?plantType=Tomato&diseaseType=Blight
-```
-
-**Response:**
-```json
-{
-  "success": true,
-  "message": "Search completed successfully",
-  "searchParams": {
-    "plantType": "Tomato",
-    "diseaseType": "Blight"
-  },
-  "count": 2,
-  "data": [...]
-}
-```
-
-## 📦 Sample Data
-
-You can use the data from [test-data.json](test-data.json) to populate your database. Send a POST request to `/diseases/bulk` with the contents of this file.
-
-**Example using cURL:**
 ```bash
-curl -X POST http://localhost:5000/diseases/bulk \
-  -H "Content-Type: application/json" \
-  -d @test-data.json
+curl https://plant-disease-detection-server-one.vercel.app/diseases/plant/Tomato
 ```
 
-## 🌐 Deployment
+Returns the same shape as `GET /diseases`, plus `plantType`.
 
-This project is configured for deployment on [Vercel](https://vercel.com/).
+### `GET /diseases/search`
 
-1. Install Vercel CLI:
+At least one of `plantType` or `diseaseType` is required.
+
+```bash
+curl "https://plant-disease-detection-server-one.vercel.app/diseases/search?plantType=Tomato&diseaseType=Blight"
+```
+
+Returns the same shape as `GET /diseases`, plus `searchParams`.
+
+## Data model
+
+Collection `plantDiseaseDB.diseases`:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `_id` | ObjectId | Set by MongoDB |
+| `plantType` | string | Trimmed |
+| `diseaseType` | string | Trimmed; `Healthy` marks a healthy leaf |
+| `treatment` | string | Trimmed |
+| `confidence` | string | Percentage, e.g. `"92%"`; a `%` is appended if missing |
+| `createdAt` | Date | Set on insert |
+| `updatedAt` | Date | Set on insert |
+
+## Deployment
+
+The project deploys to Vercel as a single serverless function; [`vercel.json`](vercel.json) routes every path and method to `index.js`.
+
 ```bash
 npm i -g vercel
+vercel          # preview
+vercel --prod   # production
 ```
 
-2. Deploy:
-```bash
-vercel
-```
+Set `DB_USER` and `DB_PASS` under **Project → Settings → Environment Variables**, and allow Vercel's IP range (or `0.0.0.0/0`) in the Atlas network access list.
 
-3. Set environment variables in Vercel dashboard:
-   - `DB_USER`
-   - `DB_PASS`
-
-The [vercel.json](vercel.json) configuration file is already set up for automatic deployment.
-
-## 📝 Project Structure
+## Project structure
 
 ```
-plant-disease-detection-server/
-├── index.js              # Main server file
-├── package.json          # Dependencies and scripts
-├── vercel.json          # Vercel deployment config
-├── test-data.json       # Sample disease data
-├── .env                 # Environment variables (not tracked)
-├── .gitignore          # Git ignore rules
-└── README.md           # This file
+plant-sense-server/
+├── index.js          # Express app, MongoDB client, all routes
+├── vercel.json       # Vercel build and routing
+├── test-data.json    # Sample records for /diseases/bulk
+├── package.json
+└── .env              # Local secrets (git-ignored)
 ```
 
-## 🧪 Testing the API
+## Known limitations
 
-You can test the API using:
-- **Postman**: Import the endpoints and test
-- **cURL**: Use command-line requests
-- **Thunder Client** (VS Code extension)
+- `POST /diseases` replaces the submitted `confidence` with a random value between 80% and 99%. This was added for demo purposes; remove it in `index.js` to store the model's real confidence.
+- There is no authentication; anyone with the URL can write records.
+- `plantType` and `diseaseType` are passed to MongoDB as regular expressions without escaping.
 
-## 📄 License
+## Related repositories
 
-ISC
+| Repository | Description |
+| --- | --- |
+| [plant-sense-client](https://github.com/mahfuzhasanreza/plant-sense-client) | React web dashboard |
+| [plant-sense-server](https://github.com/mahfuzhasanreza/plant-sense-server) | Express + MongoDB REST API (this repo) |
+| [plant-sense-esp32-modules](https://github.com/mahfuzhasanreza/plant-sense-esp32-modules) | ESP32-CAM and ESP32 hub firmware, Raspberry Pi 5 inference server |
+| [plant-sense-resnet50](https://github.com/mahfuzhasanreza/plant-sense-resnet50) | ResNet50 training notebook and TFLite model |
 
-## 👨‍💻 Author
+## Team
 
-**Mahfuz Hasan Reza**
+| Name | Role |
+| --- | --- |
+| **Mahfuz Hasan Reza** | ESP32 and web developer: ESP32-CAM and hub firmware, React dashboard, Express API, project workflow, documentation |
+| **Provat Kundu** | ML model developer: trained ResNet50 on PlantVillage and exported it to TFLite |
+| **Sumaiya Supti** | Researcher and Raspberry Pi developer |
+| **Fahmida** | Hardware specialist: component setup and interfacing |
+| **Zareen** | Researcher and Raspberry Pi developer, system testing |
 
----
+Supervised by **Sidratul Tanzila Tasmi**.
 
-## 🤝 Contributing
+## License
 
-Contributions, issues, and feature requests are welcome!
-
-## ⭐ Show your support
-
-Give a ⭐️ if this project helped you!
+ISC (as declared in `package.json`).
